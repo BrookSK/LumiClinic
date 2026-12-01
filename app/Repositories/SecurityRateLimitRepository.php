@@ -16,7 +16,7 @@ final class SecurityRateLimitRepository
     /**
      * @return array{allowed:bool, blocked_until:?string, remaining:int, reset_at:string}
      */
-    public function hit(string $scope, string $key, int $windowSeconds, int $maxHits, int $blockSeconds): array
+    public function hit(string $scope, string $key, int $windowSeconds, int $maxHits, int $blockSeconds, bool $isRetry = false): array
     {
         $windowSeconds = max(1, $windowSeconds);
         $maxHits = max(1, $maxHits);
@@ -69,14 +69,24 @@ final class SecurityRateLimitRepository
             $insert = $this->pdo->prepare(
                 'INSERT INTO security_rate_limits (scope, key_hash, window_start, window_seconds, hits, blocked_until, created_at) VALUES (:scope, :key_hash, :window_start, :window_seconds, :hits, :blocked_until, NOW())'
             );
-            $insert->execute([
-                'scope' => $scope,
-                'key_hash' => $keyHash,
-                'window_start' => $windowStart->format('Y-m-d H:i:s'),
-                'window_seconds' => $windowSeconds,
-                'hits' => $hits,
-                'blocked_until' => $newBlockedUntil?->format('Y-m-d H:i:s'),
-            ]);
+            try {
+                $insert->execute([
+                    'scope' => $scope,
+                    'key_hash' => $keyHash,
+                    'window_start' => $windowStart->format('Y-m-d H:i:s'),
+                    'window_seconds' => $windowSeconds,
+                    'hits' => $hits,
+                    'blocked_until' => $newBlockedUntil?->format('Y-m-d H:i:s'),
+                ]);
+            } catch (\PDOException $e) {
+                // Duas requisicoes simultaneas da mesma origem: a outra criou a linha entre o SELECT e o INSERT.
+                // Refaz a contagem uma vez, agora pelo caminho de UPDATE.
+                $isDuplicate = (string)$e->getCode() === '23000' && (int)($e->errorInfo[1] ?? 0) === 1062;
+                if ($isDuplicate && !$isRetry) {
+                    return $this->hit($scope, $key, $windowSeconds, $maxHits, $blockSeconds, true);
+                }
+                throw $e;
+            }
         } else {
             $update = $this->pdo->prepare(
                 'UPDATE security_rate_limits SET window_start = :window_start, window_seconds = :window_seconds, hits = :hits, blocked_until = :blocked_until, updated_at = NOW() WHERE scope = :scope AND key_hash = :key_hash'
