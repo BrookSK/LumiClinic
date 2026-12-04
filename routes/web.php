@@ -700,6 +700,8 @@ $router->post('/sys/billing/set-status', [SystemBillingAdminController::class, '
 $router->post('/sys/billing/set-gateway', [SystemBillingAdminController::class, 'setGateway']);
 $router->post('/sys/billing/ensure-gateway', [SystemBillingAdminController::class, 'ensureGateway']);
 $router->post('/sys/billing/grant-month', [SystemBillingAdminController::class, 'grantMonth']);
+$router->post('/sys/billing/free-period', [SystemBillingAdminController::class, 'grantFreePeriod']);
+$router->post('/sys/billing/free-period/end', [SystemBillingAdminController::class, 'endFreePeriod']);
 $router->post('/sys/billing/skip-month', [SystemBillingAdminController::class, 'skipMonth']);
 
 $router->get('/sys/billing-events', [\App\Controllers\System\SystemBillingEventsController::class, 'index']);

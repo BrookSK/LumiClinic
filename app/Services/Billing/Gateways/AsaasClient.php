@@ -91,7 +91,8 @@ final class AsaasClient
     }
 
     /** @return array<string,mixed> */
-    public function createSubscription(string $customerId, float $value, string $billingType = 'BOLETO', ?string $description = null, ?array $card = null): array
+    /** @param string|null $nextDueDate vencimento da primeira cobranca (Y-m-d); usado no periodo gratuito */
+    public function createSubscription(string $customerId, float $value, string $billingType = 'BOLETO', ?string $description = null, ?array $card = null, ?string $nextDueDate = null): array
     {
         $cfg = $this->container->get('config');
         $settings = new SystemSettingsService($this->container);
@@ -109,6 +110,9 @@ final class AsaasClient
             'value' => $value,
             'cycle' => 'MONTHLY',
         ];
+        if ($nextDueDate !== null && preg_match('/^\d{4}-\d{2}-\d{2}$/', $nextDueDate)) {
+            $payload['nextDueDate'] = $nextDueDate;
+        }
         if ($description !== null && trim($description) !== '') {
             $payload['description'] = $description;
         }
@@ -317,6 +321,67 @@ final class AsaasClient
         }
 
         return $json;
+    }
+
+    /** @return array{0:string,1:string} [baseUrl, apiKey] */
+    private function credentials(): array
+    {
+        $cfg = $this->container->get('config');
+        $settings = new SystemSettingsService($this->container);
+        $baseUrl = $settings->getText('billing.asaas.base_url') ?? (string)($cfg['billing']['asaas']['base_url'] ?? '');
+        $apiKey = $settings->getText('billing.asaas.api_key') ?? (string)($cfg['billing']['asaas']['api_key'] ?? '');
+        $baseUrl = rtrim((string)$baseUrl, '/');
+
+        if ($baseUrl === '' || $apiKey === '') {
+            throw new \RuntimeException('Asaas não configurado (ASAAS_BASE_URL/ASAAS_API_KEY).');
+        }
+
+        return [$baseUrl, $apiKey];
+    }
+
+    /**
+     * Muda o vencimento da proxima cobranca que a assinatura ainda vai gerar (Y-m-d).
+     * Cobrancas ja geradas nao mudam (ver deletePayment).
+     */
+    public function updateSubscriptionNextDueDate(string $subscriptionId, string $nextDueDate): array
+    {
+        $subscriptionId = trim($subscriptionId);
+        if ($subscriptionId === '' || !preg_match('/^\d{4}-\d{2}-\d{2}$/', $nextDueDate)) {
+            throw new \RuntimeException('Parâmetros inválidos.');
+        }
+
+        [$baseUrl, $apiKey] = $this->credentials();
+        $resp = (new HttpClient())->request('PUT', $baseUrl . '/subscriptions/' . urlencode($subscriptionId), [
+            'access_token' => $apiKey,
+        ], ['nextDueDate' => $nextDueDate]);
+
+        if ($resp['status'] < 200 || $resp['status'] >= 300) {
+            $detail = '';
+            if (is_array($resp['json']) && isset($resp['json']['errors'][0]['description'])) {
+                $detail = ' ' . (string)$resp['json']['errors'][0]['description'];
+            }
+            throw new \RuntimeException('Falha ao alterar o vencimento da assinatura no Asaas.' . $detail);
+        }
+
+        return is_array($resp['json']) ? $resp['json'] : [];
+    }
+
+    /** Exclui uma cobranca ainda nao paga. */
+    public function deletePayment(string $paymentId): void
+    {
+        $paymentId = trim($paymentId);
+        if ($paymentId === '') {
+            throw new \RuntimeException('Cobrança inválida.');
+        }
+
+        [$baseUrl, $apiKey] = $this->credentials();
+        $resp = (new HttpClient())->request('DELETE', $baseUrl . '/payments/' . urlencode($paymentId), [
+            'access_token' => $apiKey,
+        ]);
+
+        if ($resp['status'] < 200 || $resp['status'] >= 300) {
+            throw new \RuntimeException('Falha ao excluir cobrança ' . $paymentId . ' no Asaas.');
+        }
     }
 
     /** @param array<string,mixed> $payload @return array<string,mixed> */

@@ -6,6 +6,7 @@ namespace App\Controllers\System;
 
 use App\Controllers\Controller;
 use App\Core\Http\Request;
+use App\Services\Billing\FreePeriodService;
 use App\Services\System\SystemBillingService;
 
 final class SystemBillingAdminController extends Controller
@@ -47,6 +48,7 @@ final class SystemBillingAdminController extends Controller
 
         return $this->view('system/billing/view', [
             'row' => $row,
+            'free' => (new FreePeriodService($this->container))->info($clinicId),
             'plans' => $service->listActivePlans(),
             'ok' => (string)$request->input('ok', ''),
             'error' => (string)$request->input('error', ''),
@@ -107,6 +109,55 @@ final class SystemBillingAdminController extends Controller
         } catch (\RuntimeException $e) {
             return $this->redirect('/sys/billing/view?clinic_id=' . $clinicId . '&error=' . urlencode($e->getMessage()));
         }
+    }
+
+    public function grantFreePeriod(Request $request)
+    {
+        $this->ensureSuperAdmin();
+
+        $clinicId = (int)$request->input('clinic_id', 0);
+        $back = '/sys/billing/view?clinic_id=' . $clinicId;
+
+        try {
+            $res = (new FreePeriodService($this->container))->grant(
+                $clinicId,
+                (string)$request->input('duration_value', ''),
+                (string)$request->input('duration_unit', ''),
+                $request->ip()
+            );
+        } catch (\RuntimeException $e) {
+            return $this->redirect($back . '&error=' . urlencode($e->getMessage()));
+        }
+
+        $until = (new \DateTimeImmutable($res['ends_at']))->format('d/m/Y');
+        if ($res['gateway'] === 'ok') {
+            return $this->redirect($back . '&ok=' . urlencode('Período gratuito concedido até ' . $until . '. No Asaas, a próxima cobrança foi movida para ' . $until . ' e as cobranças pendentes antes dessa data foram excluídas.'));
+        }
+        if ($res['gateway'] === 'none') {
+            return $this->redirect($back . '&ok=' . urlencode('Período gratuito concedido até ' . $until . '. A clínica ainda não tem cartão cadastrado no Asaas: quando cadastrar, a primeira cobrança já sai para ' . $until . '.'));
+        }
+
+        return $this->redirect($back . '&error=' . urlencode('Período gratuito salvo até ' . $until . ', mas o Asaas não foi atualizado: ' . $res['gateway'] . ' Confira a assinatura no Asaas antes da próxima cobrança.'));
+    }
+
+    public function endFreePeriod(Request $request)
+    {
+        $this->ensureSuperAdmin();
+
+        $clinicId = (int)$request->input('clinic_id', 0);
+        $back = '/sys/billing/view?clinic_id=' . $clinicId;
+
+        try {
+            $res = (new FreePeriodService($this->container))->endNow($clinicId, $request->ip());
+        } catch (\RuntimeException $e) {
+            return $this->redirect($back . '&error=' . urlencode($e->getMessage()));
+        }
+
+        if ($res['gateway'] === 'ok' || $res['gateway'] === 'none') {
+            return $this->redirect($back . '&ok=' . urlencode('Período gratuito encerrado. A cobrança volta a partir de hoje.'));
+        }
+
+        return $this->redirect($back . '&error=' . urlencode('Período gratuito encerrado no sistema, mas o Asaas não foi atualizado: ' . $res['gateway']));
     }
 
     public function grantMonth(Request $request)

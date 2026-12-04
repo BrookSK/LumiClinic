@@ -266,7 +266,9 @@ final class BillingGatewayService
 
         if ($subscriptionId === '') {
             $description = $planName ? 'Plano ' . $planName : null;
-            $created = $client->createSubscription($customerId, $amount, 'CREDIT_CARD', $description, $card);
+            // Em periodo gratuito, a primeira cobranca so vence no fim do periodo
+            $nextDueDate = (new FreePeriodService($this->container))->nextDueDateForNewSubscription($clinicId);
+            $created = $client->createSubscription($customerId, $amount, 'CREDIT_CARD', $description, $card, $nextDueDate);
             $subscriptionId = isset($created['id']) ? (string)$created['id'] : '';
         }
 

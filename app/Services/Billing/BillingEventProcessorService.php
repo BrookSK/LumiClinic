@@ -105,12 +105,41 @@ final class BillingEventProcessorService
 
         if ($status === 'active') {
             $subsRepo->updateStatus($clinicId, 'active', null);
+            $this->extendPeriodFromPayment($subsRepo, $sub, $payload);
             return;
         }
 
         if ($status === 'canceled') {
             $subsRepo->updateStatus($clinicId, 'canceled', null);
             return;
+        }
+    }
+
+    /**
+     * Mensalidade paga: libera o acesso por mais um ciclo a partir do vencimento pago
+     * (+ tolerancia para a proxima cobranca do cartao). Nunca encurta o periodo atual.
+     *
+     * @param array<string,mixed> $sub
+     * @param array<string,mixed> $payload
+     */
+    private function extendPeriodFromPayment(ClinicSubscriptionRepository $subsRepo, array $sub, array $payload): void
+    {
+        $due = isset($payload['payment']['dueDate']) ? trim((string)$payload['payment']['dueDate']) : '';
+        if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $due)) {
+            return;
+        }
+
+        try {
+            $start = new \DateTimeImmutable($due . ' 00:00:00');
+            $newEnd = $start->modify('+1 month')->modify('+' . FreePeriodService::GRACE_DAYS . ' days');
+            $currentRaw = trim((string)($sub['current_period_end'] ?? ''));
+            $current = $currentRaw !== '' ? new \DateTimeImmutable($currentRaw) : null;
+            if ($current !== null && $current >= $newEnd) {
+                return;
+            }
+            $subsRepo->updateCurrentPeriod((int)$sub['clinic_id'], $start->format('Y-m-d H:i:s'), $newEnd->format('Y-m-d H:i:s'));
+        } catch (\Throwable $e) {
+            // data invalida no payload: mantem o periodo como esta
         }
     }
 

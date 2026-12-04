@@ -53,7 +53,22 @@ final class ClinicSubscriptionController extends Controller
             }
         }
 
+        // Período gratuito concedido pelo Super Admin
+        $freePeriod = null;
+        if ($clinicId !== null) {
+            $freeSvc = new \App\Services\Billing\FreePeriodService($this->container);
+            $freeInfo = $freeSvc->info($clinicId);
+            if (!empty($freeInfo['active'])) {
+                $freePeriod = [
+                    'ends_at' => (string)$freeInfo['ends_at'],
+                    'charge_cents' => $freeSvc->chargeAfterCents($clinicId, is_array($data['plan']) ? $data['plan'] : null),
+                    'has_card' => !empty($freeInfo['has_gateway_subscription']),
+                ];
+            }
+        }
+
         return $this->view('billing/subscription', [
+            'free_period' => $freePeriod,
             'subscription' => $data['subscription'],
             'plan' => $data['plan'],
             'plans' => $data['plans'],
