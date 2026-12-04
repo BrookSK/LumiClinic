@@ -146,7 +146,7 @@ ob_start();
     <?php else: ?>
         <?php if (!empty($free['active'])): ?>
             <div style="padding:12px 14px;border-radius:12px;border:1px solid rgba(22,163,74,.22);background:rgba(22,163,74,.06);font-size:13px;color:rgba(31,41,55,.80);line-height:1.6;margin-bottom:12px;">
-                <span style="display:inline-flex;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(22,163,74,.12);color:#15803d;border:1px solid rgba(22,163,74,.25);">Grátis até <?= htmlspecialchars($fmt($free['ends_at'], 'd/m/Y'), ENT_QUOTES, 'UTF-8') ?></span><br>
+                <span style="display:inline-flex;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:rgba(22,163,74,.12);color:#15803d;border:1px solid rgba(22,163,74,.25);">Grátis até <?= htmlspecialchars($fmt($free['last_free_day'] ?? $free['ends_at'], 'd/m/Y'), ENT_QUOTES, 'UTF-8') ?></span><br>
                 Concedido em <?= htmlspecialchars($fmt($free['starts_at'], 'd/m/Y'), ENT_QUOTES, 'UTF-8') ?><?= (string)($free['duration_label'] ?? '') !== '' ? ' (' . htmlspecialchars((string)$free['duration_label'], ENT_QUOTES, 'UTF-8') . ')' : '' ?>.
                 Primeira cobrança em <strong><?= htmlspecialchars($fmt($free['ends_at'], 'd/m/Y'), ENT_QUOTES, 'UTF-8') ?></strong>.
             </div>
@@ -160,27 +160,109 @@ ob_start();
         <?php if (!$planIsPaid): ?>
             <div style="font-size:13px;color:#b5841e;">A clínica está num plano gratuito/teste. Primeiro defina o plano pago em “Alterar plano”.</div>
         <?php else: ?>
-            <form method="post" action="/sys/billing/free-period" style="margin:0;" onsubmit="return confirm('<?= !empty($free['active']) ? 'Substituir o período gratuito atual? O novo período começa a contar agora.' : 'Conceder o período gratuito? A clínica deixa de ser cobrada até o fim do período.' ?>');">
+            <?php
+            $fpMonths = ['Janeiro','Fevereiro','Março','Abril','Maio','Junho','Julho','Agosto','Setembro','Outubro','Novembro','Dezembro'];
+            $fpNow = new \DateTimeImmutable('now');
+            $fpDefault = $fpNow->modify('first day of this month')->modify('+6 months');
+            $fpYear0 = (int)$fpNow->format('Y');
+            $fpMaxYear = (int)$fpNow->modify('first day of this month')->modify('+' . \App\Services\Billing\FreePeriodService::MAX_MONTHS_AHEAD . ' months')->format('Y');
+            ?>
+            <form method="post" action="/sys/billing/free-period" id="fpForm" style="margin:0;">
                 <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>" />
                 <input type="hidden" name="clinic_id" value="<?= $clinicIdFp ?>" />
-                <div class="fp-grid">
+                <input type="hidden" name="until_month" id="fpUntilMonth" value="" />
+
+                <div style="display:flex;gap:16px;flex-wrap:wrap;font-size:13px;font-weight:650;color:rgba(31,41,55,.80);margin-bottom:10px;">
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="radio" name="mode" value="month" checked /> Até o fim de um mês</label>
+                    <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="radio" name="mode" value="duration" /> Por duração</label>
+                </div>
+
+                <div class="fp-grid" id="fpMonthFields">
+                    <div class="lc-field">
+                        <label class="lc-label">Grátis até o fim de</label>
+                        <select class="lc-select" id="fpMonth">
+                            <?php foreach ($fpMonths as $mi => $mn): ?>
+                                <option value="<?= sprintf('%02d', $mi + 1) ?>" <?= ($mi + 1) === (int)$fpDefault->format('n') ? 'selected' : '' ?>><?= $mn ?></option>
+                            <?php endforeach; ?>
+                        </select>
+                    </div>
+                    <div class="lc-field">
+                        <label class="lc-label">Ano</label>
+                        <select class="lc-select" id="fpYear">
+                            <?php for ($y = $fpYear0; $y <= $fpMaxYear; $y++): ?>
+                                <option value="<?= $y ?>" <?= $y === (int)$fpDefault->format('Y') ? 'selected' : '' ?>><?= $y ?></option>
+                            <?php endfor; ?>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="fp-grid" id="fpDurationFields" style="display:none;">
                     <div class="lc-field">
                         <label class="lc-label">Duração</label>
-                        <input class="lc-input" type="number" name="duration_value" min="1" step="1" value="6" required />
+                        <input class="lc-input" type="number" name="duration_value" id="fpDuration" min="1" step="1" value="6" />
                     </div>
                     <div class="lc-field">
                         <label class="lc-label">Período em</label>
-                        <select class="lc-select" name="duration_unit">
+                        <select class="lc-select" name="duration_unit" id="fpUnit">
                             <?php foreach (\App\Services\Billing\FreePeriodService::UNITS as $uk => $ul): ?>
                                 <option value="<?= $uk ?>" <?= $uk === 'months' ? 'selected' : '' ?>><?= $ul ?></option>
                             <?php endforeach; ?>
                         </select>
                     </div>
-                    <div class="fp-btn">
-                        <button class="lc-btn lc-btn--primary lc-btn--sm" type="submit"><?= !empty($free['active']) ? 'Substituir período' : 'Conceder período gratuito' ?></button>
-                    </div>
+                </div>
+
+                <div id="fpPreview" style="margin-top:10px;padding:10px 12px;border-radius:10px;background:rgba(22,163,74,.05);border:1px solid rgba(22,163,74,.16);font-size:13px;color:rgba(31,41,55,.78);"></div>
+
+                <div style="margin-top:12px;">
+                    <button class="lc-btn lc-btn--primary lc-btn--sm" type="submit"><?= !empty($free['active']) ? 'Substituir período' : 'Conceder período gratuito' ?></button>
                 </div>
             </form>
+            <script>
+            (function () {
+                var form = document.getElementById('fpForm');
+                var mSel = document.getElementById('fpMonth'), ySel = document.getElementById('fpYear');
+                var dIn = document.getElementById('fpDuration'), uSel = document.getElementById('fpUnit');
+                var out = document.getElementById('fpPreview'), hidden = document.getElementById('fpUntilMonth');
+                var replacing = <?= !empty($free['active']) ? 'true' : 'false' ?>;
+                function pad(n) { return (n < 10 ? '0' : '') + n; }
+                function br(d) { return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear(); }
+                function mode() { return form.querySelector('input[name=mode]:checked').value; }
+                function calc() {
+                    var now = new Date(), end;
+                    if (mode() === 'month') {
+                        var y = parseInt(ySel.value, 10), m = parseInt(mSel.value, 10);
+                        hidden.value = y + '-' + pad(m);
+                        if (y * 12 + m < now.getFullYear() * 12 + now.getMonth() + 1) return { error: 'Esse mês já passou.' };
+                        end = new Date(y, m, 1); // 1o dia do mes seguinte
+                    } else {
+                        var n = parseInt(dIn.value, 10);
+                        if (!(n > 0)) return { error: 'Informe a duração.' };
+                        end = new Date(now.getTime());
+                        if (uSel.value === 'days') end.setDate(end.getDate() + n);
+                        if (uSel.value === 'months') end.setMonth(end.getMonth() + n);
+                        if (uSel.value === 'years') end.setFullYear(end.getFullYear() + n);
+                    }
+                    var last = new Date(end.getTime() - 1000);
+                    return { last: br(last), charge: br(end) };
+                }
+                function upd() {
+                    var isMonth = mode() === 'month';
+                    document.getElementById('fpMonthFields').style.display = isMonth ? '' : 'none';
+                    document.getElementById('fpDurationFields').style.display = isMonth ? 'none' : '';
+                    var r = calc();
+                    out.innerHTML = r.error ? r.error : 'Grátis até <strong>' + r.last + '</strong>. Primeira cobrança no cartão em <strong>' + r.charge + '</strong>.';
+                }
+                form.querySelectorAll('input[name=mode]').forEach(function (el) { el.addEventListener('change', upd); });
+                [mSel, ySel, dIn, uSel].forEach(function (el) { el.addEventListener('input', upd); el.addEventListener('change', upd); });
+                form.addEventListener('submit', function (ev) {
+                    var r = calc();
+                    if (r.error) { ev.preventDefault(); alert(r.error); return; }
+                    var msg = (replacing ? 'Substituir o período gratuito atual?\n\n' : 'Conceder o período gratuito?\n\n') + 'Grátis até ' + r.last + '.\nPrimeira cobrança no cartão em ' + r.charge + '.';
+                    if (!confirm(msg)) ev.preventDefault();
+                });
+                upd();
+            })();
+            </script>
         <?php endif; ?>
 
         <?php if (!empty($free['active'])): ?>

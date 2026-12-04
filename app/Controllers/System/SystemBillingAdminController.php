@@ -118,23 +118,29 @@ final class SystemBillingAdminController extends Controller
         $clinicId = (int)$request->input('clinic_id', 0);
         $back = '/sys/billing/view?clinic_id=' . $clinicId;
 
+        $svc = new FreePeriodService($this->container);
         try {
-            $res = (new FreePeriodService($this->container))->grant(
-                $clinicId,
-                (string)$request->input('duration_value', ''),
-                (string)$request->input('duration_unit', ''),
-                $request->ip()
-            );
+            if ((string)$request->input('mode', 'month') === 'duration') {
+                $res = $svc->grant(
+                    $clinicId,
+                    (string)$request->input('duration_value', ''),
+                    (string)$request->input('duration_unit', ''),
+                    $request->ip()
+                );
+            } else {
+                $res = $svc->grantUntilMonth($clinicId, (string)$request->input('until_month', ''), $request->ip());
+            }
         } catch (\RuntimeException $e) {
             return $this->redirect($back . '&error=' . urlencode($e->getMessage()));
         }
 
-        $until = (new \DateTimeImmutable($res['ends_at']))->format('d/m/Y');
+        $until = (new \DateTimeImmutable(FreePeriodService::lastFreeDay($res['ends_at'])))->format('d/m/Y');
+        $charge = (new \DateTimeImmutable($res['ends_at']))->format('d/m/Y');
         if ($res['gateway'] === 'ok') {
-            return $this->redirect($back . '&ok=' . urlencode('Período gratuito concedido até ' . $until . '. No Asaas, a próxima cobrança foi movida para ' . $until . ' e as cobranças pendentes antes dessa data foram excluídas.'));
+            return $this->redirect($back . '&ok=' . urlencode('Período gratuito concedido até ' . $until . '. No Asaas, a próxima cobrança foi movida para ' . $charge . ' e as cobranças pendentes antes dessa data foram excluídas.'));
         }
         if ($res['gateway'] === 'none') {
-            return $this->redirect($back . '&ok=' . urlencode('Período gratuito concedido até ' . $until . '. A clínica ainda não tem cartão cadastrado no Asaas: quando cadastrar, a primeira cobrança já sai para ' . $until . '.'));
+            return $this->redirect($back . '&ok=' . urlencode('Período gratuito concedido até ' . $until . '. A clínica ainda não tem cartão cadastrado no Asaas: quando cadastrar, a primeira cobrança já sai para ' . $charge . '.'));
         }
 
         return $this->redirect($back . '&error=' . urlencode('Período gratuito salvo até ' . $until . ', mas o Asaas não foi atualizado: ' . $res['gateway'] . ' Confira a assinatura no Asaas antes da próxima cobrança.'));

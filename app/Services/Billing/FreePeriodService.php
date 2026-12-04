@@ -73,6 +73,19 @@ final class FreePeriodService
         return PilotDiscountService::durationLabel($value, $unit);
     }
 
+    /** Ultimo dia gratis (Y-m-d) a partir do fim do periodo; '' se invalido. */
+    public static function lastFreeDay(string $endsAt): string
+    {
+        if (trim($endsAt) === '') {
+            return '';
+        }
+        try {
+            return (new \DateTimeImmutable($endsAt))->modify('-1 second')->format('Y-m-d');
+        } catch (\Throwable $e) {
+            return '';
+        }
+    }
+
     /** Fim do periodo gratuito ativo (null = nao tem periodo gratuito agora). */
     public function activeEndsAt(int $clinicId): ?\DateTimeImmutable
     {
@@ -121,9 +134,51 @@ final class FreePeriodService
             'active' => $active,
             'starts_at' => (string)($row['free_period_starts_at'] ?? ''),
             'ends_at' => $endsRaw,
+            // ultimo dia sem pagar (o fim e exclusivo: no instante ends_at a cobranca ja vence)
+            'last_free_day' => self::lastFreeDay($endsRaw),
             'duration_label' => self::durationLabel((int)($row['free_period_duration_value'] ?? 0), (string)($row['free_period_duration_unit'] ?? '')),
             'has_gateway_subscription' => (string)($row['gateway_provider'] ?? '') === 'asaas' && trim((string)($row['asaas_subscription_id'] ?? '')) !== '',
         ];
+    }
+
+    /** Maior mes que pode ser escolhido em "gratis ate o fim de" (a partir do mes atual). */
+    public const MAX_MONTHS_AHEAD = 36;
+
+    /**
+     * Fim do periodo quando se escolhe "gratis ate o fim de AAAA-MM":
+     * o mes inteiro e gratis e a primeira cobranca vence no dia 1o do mes seguinte.
+     */
+    public static function endsAtForMonth(string $month, ?\DateTimeImmutable $now = null): \DateTimeImmutable
+    {
+        $month = trim($month);
+        if (!preg_match('/^(\d{4})-(\d{2})$/', $month, $m) || (int)$m[2] < 1 || (int)$m[2] > 12) {
+            throw new \RuntimeException('Escolha o mês até quando a clínica fica sem pagar.');
+        }
+
+        $now = $now ?? new \DateTimeImmutable('now');
+        $chosen = new \DateTimeImmutable($m[1] . '-' . $m[2] . '-01 00:00:00');
+        $thisMonth = new \DateTimeImmutable($now->format('Y-m-01 00:00:00'));
+        if ($chosen < $thisMonth) {
+            throw new \RuntimeException('O mês escolhido já passou.');
+        }
+        if ($chosen > $thisMonth->modify('+' . self::MAX_MONTHS_AHEAD . ' months')) {
+            throw new \RuntimeException('Mês muito distante. Máximo: ' . self::MAX_MONTHS_AHEAD . ' meses a partir de agora.');
+        }
+
+        return $chosen->modify('+1 month');
+    }
+
+    /**
+     * Concede o periodo gratuito ate o fim do mes escolhido (AAAA-MM).
+     * @return array{ends_at:string,gateway:string}
+     */
+    public function grantUntilMonth(int $clinicId, string $month, string $ip): array
+    {
+        if (!$this->schemaReady()) {
+            throw new \RuntimeException('O banco ainda não tem as colunas do período gratuito. Abra Servidor → Migrações do banco e execute a pendente (0178).');
+        }
+
+        return $this->applyGrant($clinicId, self::endsAtForMonth($month), null, null, $ip);
     }
 
     /**
@@ -147,6 +202,12 @@ final class FreePeriodService
             throw new \RuntimeException('Duração muito longa. Máximo: ' . self::durationLabel(self::MAX_DURATION[$unit], $unit) . '.');
         }
 
+        return $this->applyGrant($clinicId, (new \DateTimeImmutable('now'))->modify('+' . $duration . ' ' . $unit), $duration, $unit, $ip);
+    }
+
+    /** @return array{ends_at:string,gateway:string} */
+    private function applyGrant(int $clinicId, \DateTimeImmutable $endsAt, ?int $duration, ?string $unit, string $ip): array
+    {
         $data = (new BillingService($this->container))->getOrCreateClinicSubscription($clinicId);
         $plan = $data['plan'];
         if (!is_array($plan) || (int)($plan['price_cents'] ?? 0) <= 0) {
@@ -154,7 +215,6 @@ final class FreePeriodService
         }
 
         $now = new \DateTimeImmutable('now');
-        $endsAt = $now->modify('+' . $duration . ' ' . $unit);
         $accessUntil = $endsAt->modify('+' . self::GRACE_DAYS . ' days');
 
         $sub = $data['subscription'];

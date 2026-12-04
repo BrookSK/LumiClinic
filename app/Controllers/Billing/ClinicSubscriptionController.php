@@ -61,6 +61,7 @@ final class ClinicSubscriptionController extends Controller
             if (!empty($freeInfo['active'])) {
                 $freePeriod = [
                     'ends_at' => (string)$freeInfo['ends_at'],
+                    'last_free_day' => (string)($freeInfo['last_free_day'] ?? ''),
                     'charge_cents' => $freeSvc->chargeAfterCents($clinicId, is_array($data['plan']) ? $data['plan'] : null),
                     'has_card' => !empty($freeInfo['has_gateway_subscription']),
                 ];

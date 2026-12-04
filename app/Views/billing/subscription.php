@@ -102,13 +102,14 @@ if ($pendingPlanId !== null && $pendingPlanId > 0 && is_array($plans)) {
 <?php $freePeriod = isset($free_period) && is_array($free_period) ? $free_period : null; ?>
 <?php if ($freePeriod !== null): ?>
 <div style="padding:16px 18px;border-radius:14px;border:1px solid rgba(22,163,74,.28);background:rgba(22,163,74,.06);box-shadow:0 4px 16px rgba(17,24,39,.05);margin-bottom:16px;">
-    <div style="font-weight:800;font-size:15px;color:rgba(31,41,55,.95);">🎁 Período gratuito até <?= htmlspecialchars($fmt($freePeriod['ends_at']), ENT_QUOTES, 'UTF-8') ?></div>
+    <?php $fpLast = (string)($freePeriod['last_free_day'] ?? '') !== '' ? (string)$freePeriod['last_free_day'] : (string)$freePeriod['ends_at']; ?>
+    <div style="font-weight:800;font-size:15px;color:rgba(31,41,55,.95);">🎁 Período gratuito até <?= htmlspecialchars($fmt($fpLast), ENT_QUOTES, 'UTF-8') ?></div>
     <div style="font-size:13px;color:rgba(31,41,55,.68);margin-top:4px;line-height:1.55;">
-        Sua clínica usa o plano <strong><?= htmlspecialchars($planName !== '' ? $planName : '—', ENT_QUOTES, 'UTF-8') ?></strong> sem pagar até essa data.
+        Sua clínica usa o plano <strong><?= htmlspecialchars($planName !== '' ? $planName : '—', ENT_QUOTES, 'UTF-8') ?></strong> sem pagar até <?= htmlspecialchars($fmt($fpLast), ENT_QUOTES, 'UTF-8') ?>.
         A primeira cobrança, de <strong><?= htmlspecialchars($fmtMoney((int)$freePeriod['charge_cents']), ENT_QUOTES, 'UTF-8') ?></strong>, será feita no cartão em <strong><?= htmlspecialchars($fmt($freePeriod['ends_at']), ENT_QUOTES, 'UTF-8') ?></strong>.
     </div>
     <?php if (empty($freePeriod['has_card'])): ?>
-        <div style="font-size:12px;color:#b5841e;font-weight:650;margin-top:8px;">Ainda não há cartão de crédito cadastrado para essa cobrança. Fale com o suporte antes dessa data para não ter o acesso interrompido.</div>
+        <div style="font-size:12px;color:#b5841e;font-weight:650;margin-top:8px;">Ainda não há cartão de crédito cadastrado para essa cobrança. Fale com o suporte antes da data da cobrança para não ter o acesso interrompido.</div>
     <?php endif; ?>
 </div>
 <?php endif; ?>
