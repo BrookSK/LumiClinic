@@ -224,7 +224,10 @@ final class FreePeriodService
         } catch (\Throwable $e) {
             $currentEnd = null;
         }
-        $periodEnd = ($currentEnd !== null && $currentEnd > $accessUntil) ? $currentEnd : $accessUntil;
+        // Nao encurta um periodo ja pago. Mas se o periodo atual veio de um periodo gratuito
+        // anterior (substituicao), segue o novo: encurtar o gratis encurta o acesso tambem.
+        $replacing = $this->activeEndsAt($clinicId) !== null;
+        $periodEnd = (!$replacing && $currentEnd !== null && $currentEnd > $accessUntil) ? $currentEnd : $accessUntil;
 
         $pdo = $this->pdo();
         $pdo->prepare("
@@ -300,8 +303,32 @@ final class FreePeriodService
     }
 
     /**
-     * Joga a proxima cobranca da assinatura no Asaas para $dueAt e exclui as cobrancas
-     * pendentes que venceriam antes disso (senao elas seriam cobradas durante o periodo gratuito).
+     * Reenvia ao Asaas as datas do periodo gratuito atual (quando a atualizacao falhou).
+     * @return string 'ok' | 'none' | mensagem de erro
+     */
+    public function resync(int $clinicId, string $ip): string
+    {
+        $ends = $this->activeEndsAt($clinicId);
+        if ($ends === null) {
+            throw new \RuntimeException('Esta clínica não está em período gratuito.');
+        }
+
+        $gateway = $this->pushNextDueDate($clinicId, $ends);
+
+        (new AuditLogRepository($this->pdo()))->log((int)($_SESSION['user_id'] ?? 0) ?: null, null, 'system.billing.free_period_resync', [
+            'clinic_id' => $clinicId,
+            'ends_at' => $ends->format('Y-m-d H:i:s'),
+            'gateway' => $gateway,
+        ], $ip);
+
+        return $gateway;
+    }
+
+    /**
+     * Joga a proxima cobranca da assinatura no Asaas para $dueAt e exclui TODAS as cobrancas
+     * pendentes/vencidas ja geradas: as anteriores seriam cobradas durante o periodo gratuito e,
+     * ao encurtar ou trocar o periodo, as geradas para a data antiga ficariam duplicadas.
+     * A cobranca da nova data e gerada pelo proprio Asaas a partir do nextDueDate.
      * @return string 'ok' | 'none' | mensagem de erro
      */
     private function pushNextDueDate(int $clinicId, \DateTimeImmutable $dueAt): string
@@ -320,7 +347,7 @@ final class FreePeriodService
                 $status = strtoupper((string)($p['status'] ?? ''));
                 $pDue = (string)($p['dueDate'] ?? '');
                 $pId = (string)($p['id'] ?? '');
-                if ($pId !== '' && in_array($status, ['PENDING', 'OVERDUE'], true) && $pDue !== '' && $pDue < $dueDate) {
+                if ($pId !== '' && in_array($status, ['PENDING', 'OVERDUE'], true) && $pDue !== '') {
                     $client->deletePayment($pId);
                 }
             }

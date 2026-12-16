@@ -356,14 +356,50 @@ final class AsaasClient
         ], ['nextDueDate' => $nextDueDate]);
 
         if ($resp['status'] < 200 || $resp['status'] >= 300) {
-            $detail = '';
-            if (is_array($resp['json']) && isset($resp['json']['errors'][0]['description'])) {
-                $detail = ' ' . (string)$resp['json']['errors'][0]['description'];
-            }
-            throw new \RuntimeException('Falha ao alterar o vencimento da assinatura no Asaas.' . $detail);
+            throw new \RuntimeException('Falha ao alterar o vencimento da assinatura ' . $subscriptionId . ' no Asaas. ' . self::errorDetail($resp, 'Assinatura'));
         }
 
         return is_array($resp['json']) ? $resp['json'] : [];
+    }
+
+    /**
+     * Motivo legivel de uma resposta de erro do Asaas (codigo HTTP + descricao dos erros).
+     * @param array{status:int,body:string,json:mixed} $resp
+     */
+    public static function errorDetail(array $resp, string $what = 'Registro'): string
+    {
+        $status = (int)($resp['status'] ?? 0);
+        $json = $resp['json'] ?? null;
+        if (!is_array($json)) {
+            $decoded = json_decode((string)($resp['body'] ?? ''), true);
+            $json = is_array($decoded) ? $decoded : null;
+        }
+
+        $parts = [];
+        if (is_array($json) && isset($json['errors']) && is_array($json['errors'])) {
+            foreach (array_slice($json['errors'], 0, 3) as $err) {
+                if (!is_array($err)) {
+                    continue;
+                }
+                $desc = trim((string)($err['description'] ?? ''));
+                $code = trim((string)($err['code'] ?? ''));
+                $parts[] = $desc !== '' ? $desc . ($code !== '' ? ' (' . $code . ')' : '') : $code;
+            }
+        }
+        $parts = array_values(array_filter($parts, fn ($p) => $p !== ''));
+
+        if ($parts === []) {
+            if ($status === 404) {
+                $parts[] = $what . ' não encontrada no Asaas. Pode ter sido removida lá ou ter sido criada no outro ambiente (sandbox x produção) do que está ativo em Configurações → Assinatura';
+            } elseif ($status === 401 || $status === 403) {
+                $parts[] = 'Chave de API do Asaas recusada';
+            } else {
+                $body = trim(preg_replace('/\s+/', ' ', strip_tags((string)($resp['body'] ?? ''))));
+                $parts[] = $body !== '' ? mb_substr($body, 0, 200) : 'sem descrição na resposta';
+            }
+        }
+
+        return 'Resposta do Asaas (HTTP ' . $status . '): ' . implode(' | ', $parts) . '.';
     }
 
     /** Exclui uma cobranca ainda nao paga. */
@@ -380,7 +416,7 @@ final class AsaasClient
         ]);
 
         if ($resp['status'] < 200 || $resp['status'] >= 300) {
-            throw new \RuntimeException('Falha ao excluir cobrança ' . $paymentId . ' no Asaas.');
+            throw new \RuntimeException('Falha ao excluir a cobrança ' . $paymentId . ' no Asaas. ' . self::errorDetail($resp, 'Cobrança'));
         }
     }
 

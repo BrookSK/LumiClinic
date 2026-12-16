@@ -266,11 +266,20 @@ ob_start();
         <?php endif; ?>
 
         <?php if (!empty($free['active'])): ?>
-            <form method="post" action="/sys/billing/free-period/end" style="margin:12px 0 0;" onsubmit="return confirm('Encerrar o período gratuito agora? O Asaas passa a cobrar a partir de hoje.');">
-                <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>" />
-                <input type="hidden" name="clinic_id" value="<?= $clinicIdFp ?>" />
-                <button class="lc-btn lc-btn--secondary lc-btn--sm" type="submit">Encerrar período gratuito agora</button>
-            </form>
+            <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:12px;">
+                <?php if (!empty($free['has_gateway_subscription'])): ?>
+                    <form method="post" action="/sys/billing/free-period/resync" style="margin:0;" onsubmit="return confirm('Reenviar ao Asaas o período gratuito atual? A próxima cobrança vai para o fim do período e as cobranças pendentes são excluídas.');">
+                        <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>" />
+                        <input type="hidden" name="clinic_id" value="<?= $clinicIdFp ?>" />
+                        <button class="lc-btn lc-btn--secondary lc-btn--sm" type="submit">Reenviar datas ao Asaas</button>
+                    </form>
+                <?php endif; ?>
+                <form method="post" action="/sys/billing/free-period/end" style="margin:0;" onsubmit="return confirm('Encerrar o período gratuito agora? O Asaas passa a cobrar a partir de hoje.');">
+                    <input type="hidden" name="_csrf" value="<?= htmlspecialchars($csrf, ENT_QUOTES, 'UTF-8') ?>" />
+                    <input type="hidden" name="clinic_id" value="<?= $clinicIdFp ?>" />
+                    <button class="lc-btn lc-btn--secondary lc-btn--sm" type="submit">Encerrar período gratuito agora</button>
+                </form>
+            </div>
         <?php endif; ?>
     <?php endif; ?>
 </div>

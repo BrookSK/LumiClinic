@@ -146,6 +146,29 @@ final class SystemBillingAdminController extends Controller
         return $this->redirect($back . '&error=' . urlencode('Período gratuito salvo até ' . $until . ', mas o Asaas não foi atualizado: ' . $res['gateway'] . ' Confira a assinatura no Asaas antes da próxima cobrança.'));
     }
 
+    public function resyncFreePeriod(Request $request)
+    {
+        $this->ensureSuperAdmin();
+
+        $clinicId = (int)$request->input('clinic_id', 0);
+        $back = '/sys/billing/view?clinic_id=' . $clinicId;
+
+        try {
+            $gateway = (new FreePeriodService($this->container))->resync($clinicId, $request->ip());
+        } catch (\RuntimeException $e) {
+            return $this->redirect($back . '&error=' . urlencode($e->getMessage()));
+        }
+
+        if ($gateway === 'ok') {
+            return $this->redirect($back . '&ok=' . urlencode('Asaas atualizado: a próxima cobrança foi movida para o fim do período gratuito e as cobranças pendentes foram excluídas.'));
+        }
+        if ($gateway === 'none') {
+            return $this->redirect($back . '&error=' . urlencode('A clínica não tem assinatura no Asaas para atualizar.'));
+        }
+
+        return $this->redirect($back . '&error=' . urlencode('O Asaas recusou de novo: ' . $gateway));
+    }
+
     public function endFreePeriod(Request $request)
     {
         $this->ensureSuperAdmin();

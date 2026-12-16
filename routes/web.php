@@ -702,6 +702,7 @@ $router->post('/sys/billing/ensure-gateway', [SystemBillingAdminController::clas
 $router->post('/sys/billing/grant-month', [SystemBillingAdminController::class, 'grantMonth']);
 $router->post('/sys/billing/free-period', [SystemBillingAdminController::class, 'grantFreePeriod']);
 $router->post('/sys/billing/free-period/end', [SystemBillingAdminController::class, 'endFreePeriod']);
+$router->post('/sys/billing/free-period/resync', [SystemBillingAdminController::class, 'resyncFreePeriod']);
 $router->post('/sys/billing/skip-month', [SystemBillingAdminController::class, 'skipMonth']);
 
 $router->get('/sys/billing-events', [\App\Controllers\System\SystemBillingEventsController::class, 'index']);
